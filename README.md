@@ -54,6 +54,8 @@ This prints image counts per class, saves class distribution charts, and creates
 python src/train.py --data-dir "$env:DATA_DIR" --epochs 10 --batch-size 32
 ```
 
+Training prints train/validation loss and accuracy each epoch, saves the best checkpoint, and writes a loss curve plot to `outputs/models/training_curves.png`.
+
 The default task is binary freshness classification: `fresh` vs `spoiled`.
 To train against the original folder labels, such as `freshapples` and `rottenapples`, use:
 

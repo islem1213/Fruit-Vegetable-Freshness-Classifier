@@ -1,12 +1,51 @@
 import argparse
 from pathlib import Path
 
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import torch
 from torch import nn, optim
 from tqdm import tqdm
 
 from data import build_loaders, resolve_data_dir
 from model import FreshnessCNN
+
+
+def plot_training_curves(history, output_dir: Path) -> Path:
+    plot_path = output_dir / "training_curves.png"
+    epochs = range(1, len(history["train_loss"]) + 1)
+
+    plt.figure(figsize=(8, 5))
+    plt.plot(epochs, history["train_loss"], label="Train loss", marker="o")
+    plt.plot(epochs, history["val_loss"], label="Validation loss", marker="o")
+    plt.xlabel("Epoch")
+    plt.ylabel("CrossEntropyLoss")
+    plt.title("Training vs validation loss")
+    plt.legend()
+    plt.grid(alpha=0.3)
+    plt.tight_layout()
+    plt.savefig(plot_path, dpi=150)
+    plt.close()
+
+    return plot_path
+
+
+def diagnose_overfitting(history) -> str:
+    if len(history["train_loss"]) < 2:
+        return "Need at least 2 epochs to diagnose overfitting from loss curves."
+
+    train_loss_falling = history["train_loss"][-1] < history["train_loss"][0]
+    val_loss_rising = history["val_loss"][-1] > history["val_loss"][0]
+
+    if train_loss_falling and val_loss_rising:
+        return (
+            "Potential overfitting: training loss fell while validation loss rose. "
+            "Consider increasing Dropout, reducing model size, or using stronger data augmentation."
+        )
+
+    return "No obvious overfitting pattern from the loss curves."
 
 
 def run_epoch(model, loader, criterion, device, optimizer=None):
@@ -67,33 +106,48 @@ def main() -> None:
     optimizer = optim.Adam(model.parameters(), lr=args.learning_rate)
 
     best_acc = 0.0
+    history = {
+        "train_loss": [],
+        "train_acc": [],
+        "val_loss": [],
+        "val_acc": [],
+    }
     print(f"Using dataset: {data_dir}")
     print(f"Classes ({len(classes)}): {classes}")
     print(f"Device: {device}")
 
     for epoch in range(1, args.epochs + 1):
         train_loss, train_acc = run_epoch(model, train_loader, criterion, device, optimizer)
-        test_loss, test_acc = run_epoch(model, test_loader, criterion, device)
+        val_loss, val_acc = run_epoch(model, test_loader, criterion, device)
+
+        history["train_loss"].append(train_loss)
+        history["train_acc"].append(train_acc)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
 
         print(
             f"Epoch {epoch:02d}/{args.epochs} "
             f"train_loss={train_loss:.4f} train_acc={train_acc:.3f} "
-            f"test_loss={test_loss:.4f} test_acc={test_acc:.3f}"
+            f"val_loss={val_loss:.4f} val_acc={val_acc:.3f}"
         )
 
-        if test_acc > best_acc:
-            best_acc = test_acc
+        if val_acc > best_acc:
+            best_acc = val_acc
             checkpoint_path = output_dir / "best_freshness_cnn.pt"
             torch.save(
                 {
                     "model_state": model.state_dict(),
                     "classes": classes,
-                    "test_acc": test_acc,
+                    "val_acc": val_acc,
                     "epoch": epoch,
                 },
                 checkpoint_path,
             )
             print(f"Saved new best checkpoint: {checkpoint_path}")
+
+    curve_path = plot_training_curves(history, output_dir)
+    print(f"Saved training curves: {curve_path}")
+    print(diagnose_overfitting(history))
 
 
 if __name__ == "__main__":
